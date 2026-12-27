@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Looks for broken or risky settings in your AI assistants and command line tools.
+# Usage: fde-config-check
+# Read-only. It never prints a secret, only the file that holds one.
+# Exits with 1 if it finds a problem.
+set -uo pipefail
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then sed -n '2,5s/^# //p' "$0"; exit 0; fi
+
+problems=0 tips=0
+problem() { problems=$((problems + 1)); echo "PROBLEM  $1"; }
+tip() { tips=$((tips + 1)); echo "TIP      $1"; }
+ok() { echo "OK       $1"; }
+
+claude="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+agy="$HOME/.gemini/antigravity-cli/settings.json"
+copilot_dir="${COPILOT_HOME:-$HOME/.copilot}"
+codex_dir="${CODEX_HOME:-$HOME/.codex}"
+
+# --- AI assistants ---
+valid_json() { # valid_json <file>
+  [[ -s "$1" ]] || return 1
+  jq -e 'type == "object"' "$1" >/dev/null 2>&1 && return 0
+  problem "$1 is not valid JSON, so its settings may be ignored."
+  return 1
+}
+if valid_json "$claude"; then
+  before=$problems
+  if jq -e '.permissions.defaultMode? == "bypassPermissions"' "$claude" >/dev/null; then
+    problem "Claude Code runs everything without asking. Remove permissions.defaultMode from $claude."
+  fi
+  if jq -e '[.permissions.allow[]? | select(. == "Bash" or . == "Bash(*)" or . == "Bash(:*)")] | length > 0' "$claude" >/dev/null; then
+    problem "Claude Code may run any shell command. Remove the plain Bash rule from permissions.allow in $claude."
+  fi
+  if ! jq -e '[.permissions.deny[]? | select(contains(".env"))] | length > 0' "$claude" >/dev/null; then
+    tip "Claude Code has no rule against reading .env files. Try: fde-use-config claude-code"
+  fi
+  [[ $problems -eq $before ]] && ok "Claude Code settings"
+fi
+if valid_json "$agy"; then
+  if jq -e '.toolPermission? == "always-proceed" or ([.permissions.allow[]? | select(. == "command(*)")] | length > 0)' "$agy" >/dev/null; then
+    problem "Antigravity runs any command without asking. Check toolPermission and permissions.allow in $agy."
+  else
+    ok "Antigravity CLI settings"
+  fi
+fi
+if [[ -s "$copilot_dir/settings.json" ]]; then
+  # Copilot allows comments in this file, so search it as text.
+  if grep -qE '^[^/]*"defaultPermissionMode"[[:space:]]*:[[:space:]]*"allow-all"' "$copilot_dir/settings.json"; then
+    problem "Copilot CLI approves everything. Set defaultPermissionMode to manual in $copilot_dir/settings.json."
+  else
+    ok "Copilot CLI settings"
+  fi
+fi
+for file in "$codex_dir"/config.toml "$codex_dir"/*.config.toml; do
+  [[ -s "$file" ]] || continue
+  before=$problems
+  if grep -qE '^[[:space:]]*sandbox_mode[[:space:]]*=[[:space:]]*.danger-full-access' "$file"; then
+    problem "Codex has no sandbox, so it can change any file. Use workspace-write in $file."
+  fi
+  if grep -qE '^[[:space:]]*approval_policy[[:space:]]*=[[:space:]]*.never' "$file"; then
+    tip "Codex never asks for approval in $file. Use on-request when you are at the keyboard."
+  fi
+  [[ $problems -eq $before ]] && ok "Codex settings in $(basename "$file")"
+done
+
+# --- Secrets saved as plain text in config files ---
+secret='gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,}|(AKIA|ASIA)[A-Z0-9]{16}|npm_[A-Za-z0-9]{30,}|AIza[A-Za-z0-9_-]{35}|://[^/:@[:space:]$]+:[^@[:space:]$]+@'
+found=false
+for file in "$claude" "$HOME/.claude.json" "$agy" "$HOME"/.gemini/{settings,config/mcp_config}.json "$copilot_dir"/{settings,mcp-config}.json "$codex_dir"/config.toml \
+  "$HOME"/.{gitconfig,npmrc,bashrc,bash_profile,zshrc,profile} .mcp.json .npmrc .git/config; do
+  if [[ -f "$file" ]] && grep -qE "$secret" "$file"; then
+    problem "$file holds a key or password as plain text. Move it to a password manager, then replace the old one."
+    found=true
+  fi
+done
+$found || ok "No known key formats in config files"
+if [[ -f "$HOME/.aws/credentials" ]] && grep -q 'AKIA' "$HOME/.aws/credentials"; then
+  tip "$HOME/.aws/credentials holds a long-lived key. Browser sign-in is safer: fde-use-config aws"
+fi
+
+# --- File permissions ---
+open_files=false
+for file in "$HOME"/.ssh/* "$HOME/.aws/credentials" "$HOME/.kube/config" "$HOME/.netrc" "$HOME/.pgpass"; do
+  [[ -f "$file" ]] || continue
+  [[ "$file" != "$HOME"/.ssh/* ]] || grep -qs 'PRIVATE KEY' "$file" || continue
+  if [[ -n "$(find -L "$file" \( -perm -040 -o -perm -004 \) 2>/dev/null)" ]]; then
+    problem "Other users on this computer can read $file. Run: chmod 600 \"$file\""
+    open_files=true
+  fi
+done
+$open_files || ok "Private files are readable only by you"
+
+# --- Certificate checks that were turned off ---
+insecure=false
+if [[ "$(git config --type=bool http.sslVerify 2>/dev/null)" == false || -n "${GIT_SSL_NO_VERIFY:-}" ]]; then
+  problem "Git does not check certificates. Run: git config --global --unset http.sslVerify"; insecure=true
+fi
+if [[ "${NODE_TLS_REJECT_UNAUTHORIZED:-}" == 0 ]]; then
+  problem "Node.js does not check certificates. Unset NODE_TLS_REJECT_UNAUTHORIZED."; insecure=true
+fi
+for file in "$HOME/.npmrc" .npmrc; do
+  if [[ -f "$file" ]] && grep -qE '^[[:space:]]*strict-ssl[[:space:]]*=[[:space:]]*false' "$file"; then
+    problem "npm does not check certificates. Remove strict-ssl=false from $file."; insecure=true
+  fi
+done
+if [[ -f "$HOME/.curlrc" ]] && grep -qE '^[[:space:]]*(-k|-?-?insecure)([[:space:]]|$)' "$HOME/.curlrc"; then
+  problem "curl does not check certificates. Remove insecure from ~/.curlrc."; insecure=true
+fi
+if grep -qisE '^[[:space:]]*StrictHostKeyChecking[ =]+(no|off)' "$HOME"/.ssh/config "$HOME"/.ssh/*.conf; then
+  problem "SSH trusts any server without asking. Set StrictHostKeyChecking to ask in ~/.ssh."; insecure=true
+fi
+$insecure || ok "Certificate and server checks are on"
+
+# --- Git ---
+if command -v git >/dev/null 2>&1; then
+  email=$(git config user.email 2>/dev/null || true)
+  if [[ -z "$email" ]]; then
+    tip "Git has no email set here. Run: git config --global user.email you@example.com"
+  else
+    ok "Git commits here will use $email"
+  fi
+  if grep -qE '^store' <<<"$(git config --get-all credential.helper 2>/dev/null)"; then
+    problem "Git saves passwords as plain text. Use your system's keychain helper instead of 'store'."
+  fi
+fi
+
+echo
+echo "$problems problem(s), $tips tip(s)"
+[[ $problems -eq 0 ]]

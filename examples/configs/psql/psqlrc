@@ -1,0 +1,21 @@
+-- Settings for psql, the PostgreSQL command line. Goes in ~/.psqlrc
+\set QUIET 1
+
+-- Start every session read-only. To make a change on purpose, run:
+--   SET default_transaction_read_only = off;
+SET default_transaction_read_only = on;
+
+-- Stop a query that runs for more than 30 seconds.
+SET statement_timeout = '30s';
+
+-- Show user@host/database in the prompt, so you know where you are.
+\set PROMPT1 '%n@%M/%/%R%x%# '
+
+-- Show empty values clearly, time each query, and fit wide rows on screen.
+\pset null '(null)'
+\timing on
+\x auto
+
+-- Stop a script at its first error.
+\set ON_ERROR_STOP on
+\unset QUIET

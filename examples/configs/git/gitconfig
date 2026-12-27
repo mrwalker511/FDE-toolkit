@@ -1,0 +1,42 @@
+# Git settings that prevent common mistakes across several customers.
+# Your name, email and existing settings stay in ~/.gitconfig.
+
+[user]
+	# Refuse to commit until an email is set, instead of guessing a wrong one.
+	useConfigOnly = true
+
+[init]
+	defaultBranch = main
+
+[pull]
+	# Never create a surprise merge commit on "git pull".
+	ff = only
+
+[push]
+	# The first push of a new branch works without extra flags.
+	autoSetupRemote = true
+
+[fetch]
+	# Forget remote branches that were deleted.
+	prune = true
+
+[merge]
+	# Show the original text in conflicts, not only the two sides.
+	conflictStyle = zdiff3
+
+[rerere]
+	# Remember how you solved a conflict and reuse it.
+	enabled = true
+
+[diff]
+	algorithm = histogram
+
+[alias]
+	lg = log --graph --oneline --decorate -20
+	# Undo the last commit but keep the changes.
+	undo = reset --soft HEAD~1
+
+# Use a different email for each customer, chosen by folder.
+# Create the file it points to with a [user] section holding that email.
+# [includeIf "gitdir:~/customers/acme/"]
+# 	path = ~/customers/acme/.gitconfig

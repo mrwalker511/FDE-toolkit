@@ -1,0 +1,9 @@
+# A stricter Codex profile for looking around a customer system.
+# Goes in ~/.codex/readonly.config.toml. Start it with: codex --profile readonly
+# Codex can read files but cannot change them, and nothing is saved to history.
+sandbox_mode = "read-only"
+approval_policy = "on-request"
+web_search = "disabled"
+
+[history]
+persistence = "none"

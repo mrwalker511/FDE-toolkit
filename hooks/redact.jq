@@ -10,5 +10,5 @@ def hide:
   | gsub("(?<k>" + secret_name + "[\"']?\\s*[=:]\\s*)" + secret_value; "\(.k)[hidden]"; "i")
   # --password abc
   | gsub("(?<k>--?" + secret_name + "\\s+)" + secret_value; "\(.k)[hidden]"; "i")
-  # Known key formats: AWS, GitHub, OpenAI and Anthropic, Slack, JWT
-  | gsub("(AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"; "[hidden]");
+  # Known key formats: AWS, GitHub, OpenAI and Anthropic, Slack, Google, JWT
+  | gsub("(AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{35}|eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"; "[hidden]");
