@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Checks one URL and explains what failed: DNS, network, certificate, login or server.
+# Usage: fde-http-probe [--brief] URL [-H "Name: value"]...
+#   --brief   print one line only
+# It only sends a GET request. Secrets in the reply are hidden.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+usage() { sed -n '2,5s/^# //p' "$0"; }
+
+brief=false url="" headers=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --brief) brief=true ;;
+    -H) [[ $# -gt 1 ]] || { usage >&2; exit 2; }; headers+=(-H "$2"); shift ;;
+    -h | --help) usage; exit 0 ;;
+    http://* | https://*) url=$1 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+[[ -n "$url" ]] || { usage >&2; exit 2; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+timing=$(curl -sv --max-time 20 --connect-timeout 8 -o "$tmp/body" -D "$tmp/headers" \
+  -w '%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{redirect_url}' \
+  ${headers[@]+"${headers[@]}"} -- "$url" 2>"$tmp/log")
+exit_code=$?
+read -r status dns connect tls first total redirect <<<"$timing"
+
+case $exit_code in
+  0) ;;
+  5) meaning="The proxy's name could not be found. Check HTTPS_PROXY." ;;
+  6) meaning="The host name could not be found (DNS). Check spelling, VPN, or internal DNS." ;;
+  7) meaning="Connection refused or no route. The service is down, the port is wrong, or a firewall rejects it." ;;
+  28) meaning="Timed out. A firewall that silently drops traffic is the usual cause, or the server is very slow." ;;
+  35) meaning="The secure connection could not be set up. Often a proxy, or the server speaks plain HTTP on this port." ;;
+  56) meaning="The connection was cut. If you use a proxy, it may be blocking this host." ;;
+  60) meaning="The certificate is not trusted. Often a company proxy or private certificate authority. Get its CA file, do not turn checking off." ;;
+  *) meaning="curl failed with code $exit_code: $(sed -n 's/^curl: ([0-9]*) //p' "$tmp/log" | tail -n 1)" ;;
+esac
+if [[ $exit_code -eq 0 ]]; then
+  case "$status" in
+    2??) meaning="Working." ;;
+    3??) meaning="Redirects to another address." ;;
+    401) meaning="Reached the service, but the login is missing, wrong or expired." ;;
+    403) meaning="Reached something that refused. Could be missing permission, an IP allow list, or a proxy." ;;
+    404) meaning="Reached the service, but this path does not exist. Check the base URL and API version." ;;
+    407) meaning="The company proxy wants a login." ;;
+    429) meaning="Too many requests. Slow down and check the Retry-After header." ;;
+    4??) meaning="Reached the service, but it rejected the request." ;;
+    502 | 503 | 504) meaning="A gateway answered, but the service behind it is down or slow." ;;
+    5??) meaning="The service itself failed. Its own logs are the next place to look." ;;
+    *) meaning="Unusual status." ;;
+  esac
+fi
+ok=1
+[[ $exit_code -eq 0 && "$status" -lt 500 && "$status" -ne 407 ]] && ok=0
+
+shown=$("$here/fde-redact" <<<"$url")
+if $brief; then
+  printf '%s: %s %s\n' "$shown" "$([[ $exit_code -eq 0 ]] && echo "HTTP $status." || echo "FAILED.")" "$meaning"
+  exit $ok
+fi
+
+echo "URL: $shown"
+[[ $exit_code -eq 0 ]] && echo "Status: $status"
+echo "Meaning: $meaning"
+[[ -n "${redirect:-}" ]] && echo "Redirects to: $("$here/fde-redact" <<<"$redirect")"
+echo "Seconds since start: name lookup $dns, connected $connect, secure connection $tls, first byte $first, finished $total"
+cert=$(sed -nE 's/^\* +(expire date|issuer): */\1: /p' "$tmp/log")
+[[ -n "$cert" ]] && echo "Certificate $(paste -sd, - <<<"$cert" | sed 's/,/, /g')"
+if [[ -s "$tmp/headers" ]]; then
+  echo "Reply headers:"
+  tr -d '\r' <"$tmp/headers" | sed -E 's/^([Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]): .*/\1: [hidden]/; /^$/d; s/^/  /' | "$here/fde-redact"
+fi
+if [[ -s "$tmp/body" ]]; then
+  echo "Start of reply:"
+  "$here/fde-redact" "$tmp/body" 2>/dev/null | head -c 500 | tr -d '\000'
+  echo
+fi
+exit $ok

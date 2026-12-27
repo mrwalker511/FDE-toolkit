@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks every hook and the installer. Uses a throwaway home folder.
+# Checks every hook, script and skill, and the installer. Uses a throwaway home folder.
 # shellcheck disable=SC2016  # $HOME and similar must reach the hooks unexpanded
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 tmp=$(mktemp -d)
@@ -148,6 +148,89 @@ is "hides URL passwords" 'psql postgres://me:[hidden]@db/x' "$(log 'psql postgre
 is "hides bearer tokens" 'curl -H "Authorization: Bearer [hidden]" u' "$(log 'curl -H "Authorization: Bearer abcdef123456" u')"
 is "hides known key formats" 'echo [hidden]' "$(log 'echo AKIAABCDEFGHIJKLMNOP')"
 
+# --- fde-redact ---
+redact() { printf '%s\n' "$1" | bin/fde-redact ${2:+"$2"}; }
+is "redacts JSON" '{"api_key": [hidden], "id": 7}' "$(redact '{"api_key": "abc", "id": 7}')"
+is "redacts passwords with punctuation" 'password=[hidden]' "$(redact 'password=a;b,c&d')"
+is "keeps normal sentences" 'Invalid token received for user 7' "$(redact 'Invalid token received for user 7')"
+is "redacts private keys" $'a\n[hidden private key]\nb' "$(redact $'a\n-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----\nb')"
+is "keeps emails by default" 'a@b.com 10.0.0.1' "$(redact 'a@b.com 10.0.0.1')"
+is "--pii hides emails and IPs" '[email] [ip]' "$(redact 'a@b.com 10.0.0.1' --pii)"
+
+# --- fde-repo-map and fde-work-summary ---
+repo="$tmp/repo"
+git init -q "$repo"
+mkdir -p "$repo/src" "$repo/tests"
+echo '{"scripts":{"build":"tsc"}}' >"$repo/package.json"
+touch "$repo/src/my file.ts" "$repo/tests/a.test.ts"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=Ana -c user.email=a@x.test commit -qm "Add form"
+map=$(bin/fde-repo-map "$repo/src")
+for line in '- Tracked files: 3' '- .ts (2)' '- src/ (1)' '- package.json' '- build: tsc' '- Test files: 1' '- src/my file.ts (1)'; do
+  is "repo map has: $line" 1 "$(grep -cxF -- "$line" <<<"$map")"
+done
+is "repo map needs a git repo" 1 "$(bin/fde-repo-map "$tmp/work" >/dev/null 2>&1; echo $?)"
+
+rm -rf "$FDE_LOG_DIR"; mkdir -p "$FDE_LOG_DIR"
+real=$(git -C "$repo" rev-parse --show-toplevel)
+{
+  jq -nc --arg f "$real/src" '{time:(now|todate),assistant:"codex",folder:$f,command:"make now"}'
+  echo 'damaged line'
+  jq -nc --arg f "$real" '{time:"2020-01-01T00:00:00Z",assistant:"codex",folder:$f,command:"make old"}'
+  jq -nc --arg f "$real-other" '{time:(now|todate),assistant:"codex",folder:$f,command:"make other"}'
+} >"$FDE_LOG_DIR/a.jsonl"
+work=$(bin/fde-work-summary --days 3 "$repo")
+is "work summary lists commits" 1 "$(grep -c 'Add form (Ana)' <<<"$work")"
+is "work summary: recent commands from this repo only" 'make now' "$(grep -o 'make .*' <<<"$work")"
+is "work summary filters by author" 0 "$(bin/fde-work-summary --author Bob "$repo" | grep -c 'Add form')"
+is "work summary rejects bad --days" 2 "$(bin/fde-work-summary --days x "$repo" >/dev/null 2>&1; echo $?)"
+is "work summary: missing --days value" 2 "$(bin/fde-work-summary --days 2>/dev/null >&2; echo $?)"
+
+# --- fde-http-probe and fde-env-check, against a local server ---
+cat >"$tmp/server.py" <<'PY'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        code = int(self.path.split("?")[0].strip("/") or 200)
+        self.send_response(code)
+        self.send_header("Set-Cookie", "sid=topsecret")
+        self.end_headers()
+        self.wfile.write(b'{"token": "topsecret", "auth": "' + self.headers.get("X-Test", "").encode() + b'"}')
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+print(s.server_port, flush=True)
+s.serve_forever()
+PY
+python3 -I "$tmp/server.py" >"$tmp/port" &
+server=$!
+trap 'kill $server; rm -rf "$tmp"' EXIT
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$tmp/port" ]] && break; sleep 0.3; done
+port=$(<"$tmp/port") url="http://127.0.0.1:$(<"$tmp/port")"
+export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
+out=$(bin/fde-http-probe "$url/200?token=topsecret" -H 'X-Test: hello')
+is "probe: working" 0 $?
+is "probe hides secrets" 0 "$(grep -c topsecret <<<"$out")"
+is "probe sends headers" 1 "$(grep -c hello <<<"$out")"
+is "probe explains 401" 1 "$(bin/fde-http-probe --brief "$url/401" | grep -c 'login is missing')"
+is "probe fails on 503" 1 "$(bin/fde-http-probe --brief "$url/503" >/dev/null; echo $?)"
+is "probe explains a closed port" 1 "$(bin/fde-http-probe --brief http://127.0.0.1:1 | grep -c 'Connection refused')"
+is "probe needs a URL" 2 "$(bin/fde-http-probe 2>/dev/null >&2; echo $?)"
+is "env check: open port" 0 "$(bin/fde-env-check "127.0.0.1:$port" >/dev/null; echo $?)"
+is "env check: closed port" 1 "$(bin/fde-env-check 127.0.0.1:1 >/dev/null; echo $?)"
+
+# --- skills ---
+for skill in skills/*/; do
+  name=$(basename "$skill") file="$skill/SKILL.md"
+  is "$name: starts with frontmatter" '---' "$(head -1 "$file")"
+  is "$name: name matches folder" "name: $name" "$(sed -n 2p "$file")"
+  description=$(sed -n '3s/^description: //p' "$file")
+  is "$name: description is 1 to 1024 characters" yes "$([[ -n "$description" && ${#description} -le 1024 ]] && echo yes)"
+  is "$name: description is plain YAML" 0 "$(grep -c ': \| #' <<<"$description")"
+  while IFS= read -r script; do
+    is "$name: $script exists" yes "$([[ -x "bin/$script" ]] && echo yes)"
+  done < <(grep -oE '\.fde-toolkit/bin/[a-z-]+' "$file" | sed 's|.*/||' | sort -u)
+done
+
 # --- install.sh ---
 mkdir -p "$HOME/.claude"
 echo '{"model":"opus","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine.sh"}]}]}}' >"$HOME/.claude/settings.json"
@@ -158,6 +241,9 @@ once=$(cat "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" "$HOME/.copil
 is "installing twice changes nothing" "$once" "$(cat "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" "$HOME/.copilot/hooks/fde-toolkit.json")"
 is "keeps your settings" "opus mine.sh" "$(jq -r '"\(.model) \(.hooks.PreToolUse[0].hooks[0].command)"' "$HOME/.claude/settings.json")"
 is "adds the pipefail rule once" 1 "$(jq '[.permissions.allow[] | select(. == "Bash(set -o pipefail)")] | length' "$HOME/.claude/settings.json")"
+for d in .claude .agents; do is "skills installed in $d" "$(ls skills)" "$(ls "$HOME/$d/skills")"; done
+is "installed scripts work" 'token=[hidden]' "$(echo token=x | "$HOME/.fde-toolkit/bin/fde-redact")"
+is "installed log hook works" 0 "$(rm -rf "$FDE_LOG_DIR"; shell_call ls | "$HOME/.fde-toolkit/hooks/log-commands.sh" codex; grep -q '"ls"' "$FDE_LOG_DIR"/*.jsonl; echo $?)"
 is "no placeholder left" 0 "$(grep -c __HOOKS__ <<<"$once")"
 missing=0
 while IFS= read -r c; do
@@ -165,7 +251,12 @@ while IFS= read -r c; do
   [[ -x "$1" ]] || missing=$((missing + 1))
 done < <(jq -r '.hooks[][] | .hooks[]?.command | select(contains(".fde-toolkit/"))' "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json" "$HOME/.copilot/hooks/fde-toolkit.json")
 is "every installed command exists" 0 "$missing"
+mkdir -p "$HOME/.agents/skills/mine"
+./install.sh --uninstall copilot >/dev/null
+is "Codex keeps its skills when Copilot is removed" yes "$([[ -d "$HOME/.agents/skills/fde-write-handoff" ]] && echo yes)"
 ./install.sh --uninstall all >/dev/null
+is "uninstall keeps your own skills only" mine "$(ls "$HOME/.agents/skills")"
+is "uninstall removes the scripts" no "$([[ -e "$HOME/.fde-toolkit/bin" ]] && echo yes || echo no)"
 is "uninstall restores your settings" "$before" "$(jq -S . "$HOME/.claude/settings.json")"
 
 echo "$passed passed, $failed failed"

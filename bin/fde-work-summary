@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Lists what was done in a repository: commits, unfinished changes and logged commands.
+# Usage: fde-work-summary [--days N] [--author NAME] [folder]
+#   --days N        how far back to look (default 7)
+#   --author NAME   only commits by this person (default: everyone)
+# Commands come from the log-commands hook. Read-only.
+set -uo pipefail
+usage() { sed -n '2,6s/^# //p' "$0"; }
+days=7 author="" folder=.
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --days) days=${2:-}; shift ;;
+    --author) author=${2:-}; shift ;;
+    -h | --help) usage; exit 0 ;;
+    -*) usage >&2; exit 2 ;;
+    *) folder=$1 ;;
+  esac
+  [[ $# -gt 0 ]] && shift
+done
+[[ "$days" =~ ^[1-9][0-9]*$ ]] || { usage >&2; exit 2; }
+cd "$folder" 2>/dev/null || { echo "No such folder: $folder" >&2; exit 1; }
+root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd -P)
+
+echo "# Work in $(basename "$root"), last $days days"
+if git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  range=(--since="$days days ago" --no-merges)
+  [[ -n "$author" ]] && range+=(--author="$author")
+  echo; echo "## Commits on $(git symbolic-ref -q --short HEAD || echo 'a detached commit')"
+  git log "${range[@]}" --format='- %cs %h %s (%an)'
+  echo; echo "## Files changed in those commits"
+  git -c core.quotePath=false log "${range[@]}" --name-only --format= | sed '/^$/d' | sort -u | head -60 | sed 's/^/- /'
+  echo; echo "## Not committed yet"
+  git status --short | head -40 | sed 's/^/- /'
+fi
+
+echo; echo "## Commands run by AI assistants here"
+shopt -s nullglob
+logs=("${FDE_LOG_DIR:-$HOME/.fde-toolkit/logs}"/*.jsonl)
+if [[ ${#logs[@]} -eq 0 ]]; then
+  echo "- No command log found. It starts once the log-commands hook is installed."
+else
+  # -R and fromjson? skip a damaged line instead of stopping there.
+  jq -Rr --arg root "$root" --argjson days "$days" '
+    fromjson?
+    | select((.folder // "") == $root or ((.folder // "") | startswith($root + "/")))
+    | select((.time | fromdate) > (now - $days * 86400))
+    | "- \(.time) \(.assistant): \(.command | gsub("\n"; " ; ") | .[0:200])"' "${logs[@]}"
+fi
