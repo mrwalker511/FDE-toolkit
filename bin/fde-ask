@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Asks an AI assistant one question about the current folder.
+# Usage: fde-ask <claude-code|antigravity|copilot|codex|all> "question"
+#        git diff | fde-ask codex "Review this change"
+# Claude Code, Copilot and Codex get read-only access. Antigravity has no read-only switch,
+# so it runs in plan mode, where anything you have not already allowed is refused.
+# "all" asks every assistant you have installed, so you can compare answers.
+# It uses your normal sign-in for each one, and counts toward your usage.
+set -uo pipefail
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then sed -n '2,8s/^# //p' "$0"; exit 0; fi
+[[ $# -eq 2 && -n "$2" ]] || { sed -n '3,4s/^# //p' "$0" >&2; exit 2; }
+question=$2
+
+# Piped text becomes part of the question.
+if [[ -p /dev/stdin || -f /dev/stdin ]]; then
+  piped=$(cat)
+  [[ -n "$piped" ]] && question+=$'\n\n'"<piped-input>"$'\n'"$piped"$'\n'"</piped-input>"
+fi
+
+ask() {
+  case "$1" in
+    claude-code) # only tools that read files, and no MCP servers. The question goes in through a pipe.
+      claude -p --tools "Read,Grep,Glob" --strict-mcp-config --no-session-persistence <<<"$question" ;;
+    antigravity) # not strictly read-only, see the note at the top
+      agy -p "$question" --mode plan --sandbox </dev/null ;;
+    copilot) # only tools that read files
+      copilot -p "$question" --silent --available-tools=view,grep,glob --disable-builtin-mcps --no-ask-user </dev/null ;;
+    codex) # the sandbox blocks every write
+      codex exec --sandbox read-only --skip-git-repo-check --ephemeral - <<<"$question" ;;
+  esac
+}
+program() { # the command name of an assistant
+  case "$1" in claude-code) echo claude ;; antigravity) echo agy ;; *) echo "$1" ;; esac
+}
+
+case "$1" in
+  claude-code | antigravity | copilot | codex)
+    command -v "$(program "$1")" >/dev/null || { echo "$1 is not installed." >&2; exit 1; }
+    ask "$1" ;;
+  all)
+    asked=0 failed=0
+    for assistant in claude-code antigravity copilot codex; do
+      command -v "$(program "$assistant")" >/dev/null || continue
+      asked=$((asked + 1))
+      echo "## $assistant"
+      ask "$assistant" || failed=1
+      echo
+    done
+    [[ $asked -gt 0 ]] || { echo "No assistant is installed." >&2; exit 1; }
+    exit $failed ;;
+  *) echo "Unknown assistant: $1" >&2; exit 2 ;;
+esac

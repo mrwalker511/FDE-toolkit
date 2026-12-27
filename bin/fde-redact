@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Hides passwords, tokens and private keys in a log so it is safer to share.
+# Usage: fde-redact [--pii] [file...]     (reads standard input if no file is given)
+#   --pii   also hide email addresses and IPv4 addresses
+# It knows common formats only, so read the result before you send it.
+set -euo pipefail
+pii=false
+if [[ "${1:-}" == --pii ]]; then pii=true; shift; fi
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then sed -n '2,5s/^# //p' "$0"; exit 0; fi
+lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" && pwd)"
+
+# awk drops the body of private key blocks, which span many lines.
+awk '
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/ { print "[hidden private key]"; if (!/-----END /) skip = 1; next }
+  skip { if (/-----END /) skip = 0; next }
+  { print }' "$@" |
+  jq -Rr -L "$lib" --argjson pii "$pii" '
+    include "redact";
+    hide
+    | if $pii then
+        gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"; "[email]")
+        | gsub("\\b([0-9]{1,3}\\.){3}[0-9]{1,3}\\b"; "[ip]")
+      else . end'

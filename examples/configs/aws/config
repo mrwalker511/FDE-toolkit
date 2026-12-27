@@ -1,0 +1,23 @@
+# AWS profiles that sign in through the browser, so no long-lived keys are stored.
+# Goes in ~/.aws/config. Sign in with: aws sso login --profile acme-readonly
+
+[sso-session acme]
+sso_start_url = https://acme.awsapps.com/start
+sso_region = us-east-1
+sso_registration_scopes = sso:account:access
+
+# Use this one by default. It can look but not change anything.
+[profile acme-readonly]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = ReadOnlyAccess
+region = us-east-1
+output = json
+
+# Name this one on purpose for each change: aws --profile acme-prod-admin ...
+[profile acme-prod-admin]
+sso_session = acme
+sso_account_id = 111122223333
+sso_role_name = AdministratorAccess
+region = us-east-1
+output = json

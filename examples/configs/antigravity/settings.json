@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/settings.json",
+  "agentMode": "default",
+  "toolPermission": "request-review",
+  "allowNonWorkspaceAccess": "off",
+  "permissions": {
+    "allow": [
+      "command(git status)",
+      "command(git diff)",
+      "command(git log)",
+      "command(npm test)",
+      "command(npm run lint)",
+      "command(pytest)"
+    ],
+    "ask": [
+      "command(git push)",
+      "command(kubectl)",
+      "command(terraform)",
+      "command(aws)"
+    ],
+    "deny": [
+      "read_file(.env)",
+      "read_file(.env.local)",
+      "read_file(.env.production)",
+      "read_file(__HOME__/.ssh)",
+      "read_file(__HOME__/.aws)",
+      "read_file(__HOME__/.kube)"
+    ]
+  }
+}

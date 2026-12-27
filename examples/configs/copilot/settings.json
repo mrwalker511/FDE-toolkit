@@ -1,0 +1,8 @@
+{
+  "defaultMode": "interactive",
+  "defaultPermissionMode": "manual",
+  "memory": false,
+  "allowedUrls": [
+    "docs.github.com"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "fde-toolkit": {
+    "SessionStart": [
+      { "type": "command", "command": "\"__HOOKS__/antigravity.sh\" SessionStart", "timeout": 10 }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(run_command|read_file|write_file|edit_file)$",
+        "hooks": [
+          { "type": "command", "command": "\"__HOOKS__/antigravity.sh\" PreToolUse", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^run_command$",
+        "hooks": [
+          { "type": "command", "command": "\"__HOOKS__/antigravity.sh\" PostToolUse", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

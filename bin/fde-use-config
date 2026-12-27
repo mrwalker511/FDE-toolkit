@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Puts an example config in the right place without overwriting yours.
+# Usage: fde-use-config              list the examples
+#        fde-use-config --show NAME  print one
+#        fde-use-config NAME         set one up
+# If the file exists, JSON settings are merged and your own values win.
+# Any other existing file is left alone, and you see the difference instead.
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+configs="$(cd "$(dirname "${BASH_SOURCE[0]}")/../examples/configs" && pwd)"
+
+# find_config NAME sets source, target and next (what to do afterwards).
+names=(claude-code antigravity copilot codex codex-readonly project git ssh aws psql shell)
+find_config() {
+  next=""
+  case "$1" in
+    claude-code) source=claude-code/settings.json target="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+      about="Claude Code: safe commands allowed, risky ones ask, secrets blocked" ;;
+    antigravity) source=antigravity/settings.json target="$HOME/.gemini/antigravity-cli/settings.json"
+      about="Antigravity CLI (agy): asks before changes, stays in the project, secrets blocked" ;;
+    copilot) source=copilot/settings.json target="${COPILOT_HOME:-$HOME/.copilot}/settings.json"
+      about="Copilot CLI: asks before changes, keeps no memory between sessions" ;;
+    codex) source=codex/config.toml target="${CODEX_HOME:-$HOME/.codex}/config.toml"
+      about="Codex: edits only the project folder, no internet for commands" ;;
+    codex-readonly) source=codex/readonly.config.toml target="${CODEX_HOME:-$HOME/.codex}/readonly.config.toml"
+      about="Codex: look but do not change, for customer systems"
+      next="Start it with: codex --profile readonly" ;;
+    project) source=project/AGENTS.md target="$PWD/AGENTS.md"
+      about="AGENTS.md and CLAUDE.md for the current folder, read by all four"
+      next="Fill in the [brackets] in AGENTS.md." ;;
+    git) source=git/gitconfig target="$HOME/.config/fde-toolkit/gitconfig"
+      about="Git: safer pull and push, no commits with the wrong email"
+      next="Turn it on once with: git config --global --add include.path $HOME/.config/fde-toolkit/gitconfig" ;;
+    ssh) source=ssh/fde-toolkit.conf target="$HOME/.ssh/fde-toolkit.conf"
+      about="SSH: customer servers, jump hosts and one key per customer"
+      next="Edit the names, then make this the first line of ~/.ssh/config: Include fde-toolkit.conf" ;;
+    aws) source=aws/config target="${AWS_CONFIG_FILE:-$HOME/.aws/config}"
+      about="AWS: browser sign-in, with a read-only profile first"
+      next="Replace the acme values, then run: aws sso login --profile acme-readonly" ;;
+    psql) source=psql/psqlrc target="$HOME/.psqlrc"
+      about="PostgreSQL: starts read-only, with a 30 second limit" ;;
+    shell) source=shell/fde.sh target="$HOME/.config/fde-toolkit/fde.sh"
+      about="Shell: where-am-i, use-ca and use-proxy commands"
+      next="Add this line to ~/.bashrc or ~/.zshrc: source ~/.config/fde-toolkit/fde.sh" ;;
+    *) echo "No example called '$1'. Run fde-use-config to see the list." >&2; exit 2 ;;
+  esac
+}
+
+place() { # place <source> <target>
+  local from to=$2 merged
+  from="$tmp/$(basename "$1")"
+  sed "s|__HOME__|$HOME|g" "$configs/$1" >"$from" # some tools do not understand ~
+  if [[ ! -e "$to" ]]; then
+    mkdir -p "$(dirname "$to")"
+    cp "$from" "$to"
+    echo "Created $to"
+  elif [[ "$to" == *.json ]]; then
+    # Example first, yours on top. Lists are joined without repeats.
+    merged=$(jq -s '
+      def merge($a; $b):
+        if ($a | type) == "object" and ($b | type) == "object" then
+          reduce ($b | keys_unsorted[]) as $k ($a;
+            .[$k] = if has($k) then merge(.[$k]; $b[$k]) else $b[$k] end)
+        elif ($a | type) == "array" and ($b | type) == "array" then $b + ($a - $b)
+        else $b end;
+      merge(.[0]; .[1])' "$from" "$to") || { echo "Not changed: $to is not plain JSON." >&2; exit 1; }
+    if [[ "$(jq -S . <<<"$merged")" == "$(jq -S . "$to")" ]]; then
+      echo "Already set up: $to"
+    else
+      cp "$to" "$to.before-fde-config"
+      printf '%s\n' "$merged" >"$to"
+      echo "Merged into $to (your old file is $to.before-fde-config)"
+    fi
+  elif cmp -s "$from" "$to"; then
+    echo "Already set up: $to"
+  else
+    echo "Not changed: $to already exists. Lines marked + are in the example but not in yours:"
+    diff -u "$to" "$from" || true
+    return 1
+  fi
+}
+
+case "${1:-}" in
+  "")
+    for name in "${names[@]}"; do find_config "$name"; printf '%-16s %s\n' "$name" "$about"; done
+    echo; echo "Set one up with: fde-use-config NAME" ;;
+  -h | --help) sed -n '2,7s/^# //p' "$0" ;;
+  --show) [[ $# -eq 2 ]] || { echo "Usage: fde-use-config --show NAME" >&2; exit 2; }
+    find_config "$2"; cat "$configs/$source" ;;
+  *)
+    [[ $# -eq 1 ]] || { echo "Set up one example at a time." >&2; exit 2; }
+    find_config "$1"
+    status=0
+    place "$source" "$target" || status=1
+    if [[ "$1" == project ]]; then place project/CLAUDE.md "$PWD/CLAUDE.md" || status=1; fi
+    if [[ $status -eq 0 && -n "$next" ]]; then echo "Next: $next"; fi
+    exit $status ;;
+esac

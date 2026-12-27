@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Checks whether a machine is ready to work on, and which hosts it can reach.
+# Usage: fde-env-check [host | host:port | URL]...
+#   Example: fde-env-check api.example.com db.internal:5432
+# Read-only. Exits with 1 if a host you listed cannot be reached.
+set -uo pipefail
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then sed -n '2,5s/^# //p' "$0"; exit 0; fi
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+echo "# Environment check"
+echo "- System: $(uname -srm)"
+echo "- Free disk space here: $(df -Ph . | awk 'NR==2 {print $4}')"
+for v in HTTPS_PROXY HTTP_PROXY NO_PROXY SSL_CERT_FILE NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE; do
+  lower=$(tr '[:upper:]' '[:lower:]' <<<"$v")
+  value=${!v:-${!lower:-}}
+  [[ -n "$value" ]] && echo "- $v: $(printf '%s' "$value" | cut -c1-200 | "$here/fde-redact")"
+done
+
+echo; echo "## Tools"
+missing=""
+check_tool() { # check_tool <name> <version arguments...>
+  local name=$1; shift
+  if command -v "$name" >/dev/null 2>&1; then
+    echo "- $name: $("$name" "$@" 2>&1 </dev/null | grep -v '^Picked up' | grep -m1 '[0-9]' | cut -c1-80)"
+  else
+    missing+=" $name"
+  fi
+}
+for t in git curl jq node npm python3 docker psql terraform aws az gcloud helm; do check_tool "$t" --version; done
+check_tool java -version
+check_tool go version
+check_tool kubectl version --client
+[[ -n "$missing" ]] && echo "- Not installed:$missing"
+if command -v docker >/dev/null 2>&1 && ! docker info >/dev/null 2>&1; then
+  echo "- Problem: docker is installed, but it is not running or you may not use it."
+fi
+
+[[ $# -gt 0 ]] || exit 0
+echo; echo "## Hosts"
+failed=0
+for host in "$@"; do
+  case "$host" in
+    http://* | https://*) line=$("$here/fde-http-probe" --brief "$host") || failed=1 ;;
+    *:443) line=$("$here/fde-http-probe" --brief "https://${host%:443}") || failed=1 ;;
+    *:80) line=$("$here/fde-http-probe" --brief "http://${host%:80}") || failed=1 ;;
+    *:*)
+      if ! command -v nc >/dev/null 2>&1; then
+        line="$host: NOT CHECKED. Install nc (netcat) to test this kind of port."
+        failed=1
+      elif nc -z -w 5 "${host%:*}" "${host##*:}" >/dev/null 2>&1; then
+        line="$host: port is open."
+      else
+        line="$host: FAILED. Cannot connect directly. Check the name, VPN, firewall, and that the service is up."
+        failed=1
+      fi ;;
+    *) line=$("$here/fde-http-probe" --brief "https://$host") || failed=1 ;;
+  esac
+  echo "- $line"
+done
+exit $failed
