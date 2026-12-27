@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/session-context.sh\" copilot",
+            "timeoutSec": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/block-dangerous-commands.sh\" copilot",
+            "timeoutSec": 10
+          },
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/trim-test-output.sh\" copilot",
+            "timeoutSec": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read|Edit|Write|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/protect-secrets.sh\" copilot",
+            "timeoutSec": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/log-commands.sh\" copilot",
+            "timeoutSec": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/log-commands.sh\" copilot",
+            "timeoutSec": 10
+          }
+        ]
+      }
+    ]
+  }
+}

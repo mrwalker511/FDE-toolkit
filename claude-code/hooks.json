@@ -1,0 +1,71 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(set -o pipefail)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/session-context.sh\" claude-code",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/block-dangerous-commands.sh\" claude-code",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/trim-test-output.sh\" claude-code",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read|Edit|Write|NotebookEdit|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/protect-secrets.sh\" claude-code",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/log-commands.sh\" claude-code",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/log-commands.sh\" claude-code",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

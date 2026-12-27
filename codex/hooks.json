@@ -1,0 +1,54 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/session-context.sh\" codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/block-dangerous-commands.sh\" codex",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/trim-test-output.sh\" codex",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/protect-secrets.sh\" codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"__HOOKS__/log-commands.sh\" codex",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
