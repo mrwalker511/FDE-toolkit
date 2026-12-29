@@ -49,7 +49,7 @@ Installed in `~/.fde-toolkit/bin`. Add that folder to your `PATH` to run them by
 
 ## Examples
 
-[`examples/`](examples) has ready-made settings for all four assistants and for git, SSH, AWS, PostgreSQL and your shell. It also has Python code for calling Claude, OpenAI and Gemini.
+[`examples/`](examples) has ready-made settings for all four assistants and for git, SSH, AWS, PostgreSQL and your shell. It also has Python code for calling Claude, OpenAI and Gemini, and a [starter MCP server](examples/mcp-server) that lets an assistant read a customer's database or API without changing it.
 
 ```bash
 fde-use-config               # list the config examples

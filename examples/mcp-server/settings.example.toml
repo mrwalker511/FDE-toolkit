@@ -1,0 +1,22 @@
+# Copy this to a private place, one file per customer, such as
+# ~/.config/fde-toolkit/acme.toml. Delete the section you do not need.
+# No passwords here: this file only says where things are.
+
+[database]
+# SQLite, for trying things out:
+# url = "sqlite:////full/path/to/file.db"
+# PostgreSQL. Put the password in ~/.pgpass, one line: host:port:database:user:password
+url = "postgresql://fde_readonly@db.acme.example:5432/app?sslmode=verify-full&sslrootcert=system"
+max_rows = 200
+timeout_seconds = 15
+
+[api]
+url = "https://api.acme.example"
+# Only these paths, and anything below them, can be read.
+allowed_paths = ["/v1/tickets", "/v1/users"]
+# A file holding only the API key. Make it private with: chmod 600 FILE
+token_file = "~/.config/fde-toolkit/acme-api.key"
+# The key is sent as "Authorization: Bearer KEY". If the API wants the bare key
+# in another header, name it here:
+# token_header = "X-API-Key"
+timeout_seconds = 15

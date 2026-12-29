@@ -20,6 +20,10 @@ Run `fde-use-config` to list these and `fde-use-config NAME` to set one up. It n
 
 No model is set in any assistant config, so each one keeps using its own current default.
 
+## MCP server
+
+[`mcp-server/`](mcp-server) connects an assistant to a customer's PostgreSQL or SQLite database, or a web API, for reading only. Its README has the setup steps for all four assistants.
+
 ## Python code
 
 ```bash
