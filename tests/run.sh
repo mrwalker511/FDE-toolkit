@@ -332,8 +332,17 @@ is "ask all reaches four assistants" 4 "$(ask all hi </dev/null | grep -c '^## '
 is "ask rejects unknown names" 2 "$(ask nope hi </dev/null >/dev/null 2>&1; echo $?)"
 
 # --- Python examples: the file tools must stay inside the folder ---
-for f in examples/python/*.py; do is "$f compiles" 0 "$(python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" 2>&1 >/dev/null | grep -c .)"; done
+for f in examples/python/*.py examples/mcp-server/*.py; do is "$f compiles" 0 "$(python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" 2>&1 >/dev/null | grep -c .)"; done
 is "folder tools are safe" ok "$(PYTHONDONTWRITEBYTECODE=1 python3 tests/folder_tools_check.py 2>&1 | tail -n 1)"
+
+# --- MCP server: needs its own packages, so it is skipped when they are not installed ---
+mcp_python=examples/mcp-server/.venv/bin/python
+[[ -x "$mcp_python" ]] || mcp_python=python3
+if "$mcp_python" -c 'import fastmcp, psycopg' 2>/dev/null; then
+  is "MCP server is read-only" ok "$(PYTHONDONTWRITEBYTECODE=1 "$mcp_python" tests/mcp_server_check.py 2>&1 | tail -n 1)"
+else
+  echo "SKIPPED: MCP server checks. To run them, follow step 1 in examples/mcp-server/README.md"
+fi
 
 echo "$passed passed, $failed failed"
 [[ $failed -eq 0 ]]
